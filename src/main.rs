@@ -33,7 +33,12 @@ const BACKLIGHT: &str = "/sys/class/backlight/intel_backlight";
 const W: u32 = 300;
 const H: u32 = 64;
 const SHOW_MS: u64 = 1500;
-const FONT: &str = "/usr/share/fonts/google-noto/NotoSans-Bold.ttf";
+const FONTS: [&str; 4] = [
+    "/usr/share/fonts/google-noto/NotoSans-Bold.ttf", // Fedora, Nobara
+    "/usr/share/fonts/noto/NotoSans-Bold.ttf",        // Arch, CachyOS
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", // Debian, Ubuntu
+    "/usr/share/fonts/truetype/NotoSans-Bold.ttf",    // openSUSE
+];
 
 #[derive(Clone)]
 struct Msg {
@@ -48,6 +53,20 @@ fn run(cmd: &str, args: &[&str]) -> String {
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
+}
+
+/// Noto Sans gras aux emplacements courants, sinon la police la plus proche selon fontconfig.
+fn load_font() -> FontVec {
+    let matched = || run("fc-match", &["-f", "%{file}", "Noto Sans:bold:scalable=true"]);
+    FONTS
+        .iter()
+        .map(|p| p.to_string())
+        .chain(std::iter::once_with(matched))
+        .find_map(|p| FontVec::try_from_vec(std::fs::read(p).ok()?).ok())
+        .unwrap_or_else(|| {
+            eprintln!("osd-notify : aucune police trouvée. Installe Noto Sans (paquet noto-fonts sous Arch, fonts-noto-core sous Debian et Ubuntu, google-noto-sans-fonts sous Fedora) ou fontconfig.");
+            std::process::exit(1)
+        })
 }
 
 fn volume_state() -> (u32, bool) {
@@ -328,7 +347,7 @@ fn main() {
     let layer_shell = LayerShell::bind(&globals, &qh).expect("layer shell");
     let shm = Shm::bind(&globals, &qh).expect("shm");
     let pool = SlotPool::new((W * H * 4) as usize, &shm).expect("pool");
-    let font = FontVec::try_from_vec(std::fs::read(FONT).expect("font")).expect("font parse");
+    let font = load_font();
 
     let mut app = App {
         registry: RegistryState::new(&globals),

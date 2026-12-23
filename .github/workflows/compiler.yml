@@ -1,0 +1,88 @@
+# Construit, essaie et rassemble les fichiers à publier. Rien n'est publié d'ici.
+name: Compilation et paquets
+
+on:
+  push:
+    branches: [compilation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compilation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST: 1.100.1
+  CARGO_TERM_COLOR: never
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" | tee -a "$GITHUB_OUTPUT"
+      - name: Compiler
+        run: |
+          rustup toolchain install "$RUST" --profile minimal
+          cargo "+$RUST" build --locked --release
+      - name: Faire les paquets
+        run: |
+          paquet/linux.sh "${{ steps.version.outputs.version }}" sortie
+          ls -l sortie
+      - uses: actions/upload-artifact@v7
+        with:
+          name: interne-linux
+          path: sortie/
+          if-no-files-found: error
+          retention-days: 1
+
+  essai:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: interne-linux
+          path: recu
+      - name: Installer le compositeur et le son factice
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sway swaybg grim imagemagick socat pulseaudio pulseaudio-utils fontconfig fonts-dejavu-core
+      - name: Essayer les paquets
+        run: paquet/essai-linux.sh "${{ needs.linux.outputs.version }}" recu essais
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: essais
+          path: essais/
+          retention-days: 14
+
+  publication:
+    needs: essai
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: interne-linux
+          path: publication
+      - name: Empreintes et commit
+        run: |
+          cd publication
+          test "$(ls | wc -l)" = 2
+          sha256sum * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" .
+          echo "$GITHUB_SHA" > COMMIT.txt
+          ls -l; cat SHA256SUMS COMMIT.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: publication
+          path: publication/
+          if-no-files-found: error
